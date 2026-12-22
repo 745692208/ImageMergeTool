@@ -7,12 +7,17 @@ import sys
 import os
 import re
 import json
+from pathlib import Path
 
 import PIL.Image as Image
+from PIL.PngImagePlugin import PngInfo
 import windnd  # pip install windnd
 
 import ctypes
 from ctypes.wintypes import MAX_PATH
+
+
+FLIP_EXTENSIONS = (".png", ".jpg", ".jpeg", ".tga")
 
 
 # ==================== Config (JSON) ====================
@@ -86,6 +91,12 @@ class Config:
 def _natural_key(s):
     """自然排序 key: New1, New2, New10 而不是 New1, New10, New2"""
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def _flip_output_path(path, add_suffix, create_folder):
+    folder = path.parent / "FlipG" if create_folder else path.parent
+    suffix = "_FlipG" if add_suffix else ""
+    return folder / f"{path.stem}{suffix}.png"
 
 
 # ==================== 核心逻辑 ====================
@@ -169,6 +180,72 @@ class core:
             savepath = os.path.join(dirpath, f"{name}_{suffix[i]}{ext}")
             c.save(savepath)
 
+    def flip_green(self, img_path, add_suffix=True, create_folder=False, *, skip_generated=False):
+        """反转法线贴图的 G 通道，另存为无损 PNG，保留已有文件。"""
+        path = Path(img_path)
+        with Image.open(path) as img:
+            if skip_generated and img.info.get("ImageMergeTool") == "FlipG":
+                return None
+            if img.mode not in ("RGB", "RGBA", "P"):
+                raise ValueError("需要彩色贴图")
+            # Pillow 会把 16 位真彩色 PNG 解码为 8 位，避免无提示地降低精度。
+            if img.format == "PNG" and any("16" in tile[3] for tile in img.tile):
+                raise ValueError("暂不支持 16 位 PNG")
+            if img.mode == "P" or "transparency" in img.info:
+                img = img.convert("RGBA")
+            # 每个通道一张查找表，G 映射为 255 - G，其他通道原样保留。
+            keep = list(range(256))
+            lut = keep + keep[::-1] + keep
+            if img.mode == "RGBA":
+                lut += keep
+            flipped = img.point(lut)
+
+            target = _flip_output_path(path, add_suffix, create_folder)
+            if create_folder:
+                target.parent.mkdir(exist_ok=True)
+            output = target
+            index = 1
+            while output.exists():
+                output = target.with_name(f"{target.stem}_{index:02d}.png")
+                index += 1
+            # 无后缀且放在原目录时，标记输出以便下次拖入文件夹时跳过。
+            metadata = PngInfo()
+            if not add_suffix and not create_folder:
+                metadata.add_text("ImageMergeTool", "FlipG")
+            with output.open("xb") as f:
+                flipped.save(f, format="PNG", pnginfo=metadata)
+            return output
+
+    def flip_green_batch(self, paths, add_suffix=True, create_folder=False):
+        selected = set(map(Path, paths))
+        images = set()
+        errors = []
+        for path in selected:
+            try:
+                if path.is_dir():
+                    # 文件夹批处理时跳过上次的输出，仍允许手动选择它们再次反转。
+                    for item in path.iterdir():
+                        if re.search(r"_FlipG(_\d+)?\.png$", item.name, re.I):
+                            continue
+                        if item.suffix.lower() in FLIP_EXTENSIONS and item.is_file():
+                            images.add(item)
+                elif path.suffix.lower() in FLIP_EXTENSIONS:
+                    images.add(path)
+                else:
+                    errors.append(f"{path.name}：不支持该格式")
+            except OSError as e:
+                errors.append(f"{path.name}：{e}")
+
+        count = 0
+        for path in sorted(images):
+            try:
+                output = self.flip_green(path, add_suffix, create_folder, skip_generated=path not in selected)
+                if output is not None:
+                    count += 1
+            except (OSError, ValueError, Image.DecompressionBombError) as e:
+                errors.append(f"{path.name}：{e}")
+        return count, errors
+
 
 # ==================== GUI ====================
 class App:
@@ -205,6 +282,8 @@ class App:
         self.b_OkOpen.set(int(self.cf.load("base", "b_OkOpen", 1)))
         self.b_create_folder = tk.IntVar()
         self.b_create_folder.set(int(self.cf.load("base", "b_create_folder", 1)))
+        self.flip_add_suffix = tk.BooleanVar(value=self.cf.load("flip_green", "add_suffix", True))
+        self.flip_create_folder = tk.BooleanVar(value=self.cf.load("flip_green", "create_folder", False))
         # 格式下拉框（默认 JPG）
         self.format = tk.StringVar()
         self.format.set(self.cf.load("base", "format", "JPG"))
@@ -228,6 +307,8 @@ class App:
         self.cf.save("base", "b_add_index", self.b_add_index.get())
         self.cf.save("base", "b_DelOldFile", self.b_DelOldFile.get())
         self.cf.save("base", "b_create_folder", self.b_create_folder.get())
+        self.cf.save("flip_green", "add_suffix", self.flip_add_suffix.get())
+        self.cf.save("flip_green", "create_folder", self.flip_create_folder.get())
         self.cf.save("base", "format", self.format.get())
         self.cf.save("base", "topmost_var", self.topmost_var.get())
 
@@ -259,6 +340,9 @@ class App:
         print(ls)
         ls = [i.decode("gbk").replace("\\", "/") if isinstance(i, bytes) else i.replace("\\", "/") for i in ls]
         ls.sort()
+        if self.tab_index.get() == 2:
+            self._run_flip_green(ls)
+            return
         self.select_images = ls
         self.on_run()
 
@@ -341,7 +425,7 @@ class App:
         # 第零行 标签容器 and 创建标签
         fTab = tk.Frame(self.app)
         fTab.pack(side="top", fill="x")
-        for i, name in enumerate(["合并图片", "分离颜色通道"]):
+        for i, name in enumerate(["合并图片", "分离颜色通道", "反转 G 通道"]):
             ttk.Radiobutton(fTab, text=name, value=i, variable=self.tab_index, command=self.on_change_tab).pack(side="left")
 
         # 置顶
@@ -399,6 +483,42 @@ class App:
         ttk.Label(tab2_hint, text="拖入图片或文件夹即可分离 RGBA 通道").pack(pady=6)
         ttk.Button(tab2_hint, text="选择图片并分离", command=self._run_separate).pack(fill="both", expand=1)
 
+        # ==================== Tab 3 反转 G 通道 ====================
+        tab3 = ttk.LabelFrame(self.app, text="法线贴图（DirectX ↔ OpenGL）")
+        self.ftab_list.append(tab3)
+        self.flip_status = tk.StringVar(value="拖入贴图或文件夹，仅反转绿色通道（G）")
+        ttk.Label(tab3, textvariable=self.flip_status).pack(pady=(6, 2))
+        flip_options = ttk.Frame(tab3)
+        flip_options.pack(pady=3)
+        ttk.Checkbutton(
+            flip_options, text="添加 _FlipG 后缀", variable=self.flip_add_suffix, command=self._update_flip_preview
+        ).pack(side="left", padx=6)
+        ttk.Checkbutton(
+            flip_options, text="新建 FlipG 文件夹", variable=self.flip_create_folder, command=self._update_flip_preview
+        ).pack(side="left", padx=6)
+        self.flip_preview = tk.StringVar()
+        self._update_flip_preview()
+        ttk.Label(tab3, textvariable=self.flip_preview).pack(pady=(0, 6))
+        ttk.Button(tab3, text="选择贴图并反转", command=self._run_flip_green).pack(fill="both", expand=1)
+
+    def _update_flip_preview(self):
+        output = _flip_output_path(Path("原目录/原名.png"), self.flip_add_suffix.get(), self.flip_create_folder.get())
+        self.flip_preview.set(f"{output}（重名自动加序号）")
+
+    def _run_flip_green(self, paths=None):
+        if paths is None:
+            patterns = " ".join(f"*{ext}" for ext in FLIP_EXTENSIONS)
+            paths = filedialog.askopenfilenames(title="选择法线贴图", filetypes=(("贴图", patterns),))
+        if not paths:
+            return
+        count, errors = self.core.flip_green_batch(
+            paths, add_suffix=self.flip_add_suffix.get(), create_folder=self.flip_create_folder.get()
+        )
+        self.flip_status.set(f"已反转 {count} 张贴图" if count or errors else "未找到 PNG、JPG 或 TGA 贴图")
+        if errors:
+            details = "\n".join(errors[:3])
+            messagebox.showwarning("反转 G 通道", f"成功 {count} 张，失败 {len(errors)} 张。\n{details}")
+
     def _run_separate(self):
         files = filedialog.askopenfilenames(title="Select Image file", filetypes=(("Image", "*.png *.jpg"),))
         for f in files:
@@ -411,5 +531,5 @@ class App:
 
 
 if __name__ == "__main__":
-    app = App("ImageMergeTool", "2.4.2", "")
+    app = App("ImageMergeTool", "2.4.4", "")
     app.run()
