@@ -1,0 +1,23 @@
+1 ICON "res/ls-tools.ico"
+1 VERSIONINFO
+FILEVERSION 3,1,1,0
+PRODUCTVERSION 3,1,1,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404B0"
+    BEGIN
+      VALUE "FileDescription", "LS 图像小工具"
+      VALUE "FileVersion", "3.1.1"
+      VALUE "ProductName", "LS 图像小工具"
+      VALUE "ProductVersion", "3.1.1"
+      VALUE "OriginalFilename", "LS 图像小工具.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 1200
+  END
+END
