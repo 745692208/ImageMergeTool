@@ -1,9 +1,6 @@
-*.pyc
-*.spec
-*.ini
-.vscode
-__pycache__
-ck
-dist
-build
-test
+/target/
+/dist/
+/.vscode/
+/.idea/
+Thumbs.db
+Desktop.ini
