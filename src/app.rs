@@ -113,7 +113,7 @@ impl App {
         let repaint = ctx.clone();
         thread::spawn(move || {
             for path in requests {
-                let thumb = image::open(&path).ok().map(|img| {
+                let thumb = imaging::open_image(&path).ok().map(|img| {
                     let info = format!(
                         "{} × {}   ·   {}",
                         img.width(),

@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "tga", "bmp", "tif", "tiff"];
+pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "tga", "bmp", "tif", "tiff", "psd"];
 pub const LETTERS: [char; 4] = ['R', 'G', 'B', 'A'];
 pub const SOURCES: [&str; 5] = ["灰度", "R", "G", "B", "A"];
 pub type Slots = [Option<PathBuf>; 4];
@@ -46,8 +46,24 @@ pub fn supported(p: &Path) -> bool {
         .is_some_and(|v| EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(v)))
 }
 
+pub fn open_image(path: &Path) -> Result<Image> {
+    if crate::psd::is_psd(path) {
+        crate::psd::open(path)
+    } else {
+        image::open(path).with_context(|| format!("无法读取 {}", path.display()))
+    }
+}
+
+fn dimensions(path: &Path) -> Result<(u32, u32)> {
+    if crate::psd::is_psd(path) {
+        crate::psd::dimensions(path)
+    } else {
+        image::image_dimensions(path).with_context(|| format!("无法读取 {}", path.display()))
+    }
+}
+
 fn open(path: &Path) -> Result<Image> {
-    let img = image::open(path).with_context(|| format!("无法读取 {}", path.display()))?;
+    let img = open_image(path)?;
     let c = img.color();
     ensure!(
         c.bytes_per_pixel() == c.channel_count(),
@@ -131,7 +147,7 @@ pub fn stitch(paths: &[&Path], opts: &Settings) -> Result<PathBuf> {
     let target = stitch_target(paths[0].parent().context("缺少目录")?, opts)?;
     let sizes = paths
         .iter()
-        .map(image::image_dimensions)
+        .map(|p| dimensions(p))
         .collect::<Result<Vec<_>, _>>()?;
     let height = sizes.iter().map(|p| p.1).max().unwrap();
     let mut widths = vec![];
@@ -156,7 +172,7 @@ pub fn stitch(paths: &[&Path], opts: &Settings) -> Result<PathBuf> {
     let mut result = RgbImage::new(width, height);
     let mut x = 0;
     for (p, w) in paths.iter().zip(widths) {
-        let rgb = image::open(p)?.into_rgb8();
+        let rgb = open_image(p)?.into_rgb8();
         if rgb.dimensions() == (w, height) {
             result.copy_from(&rgb, x, 0)?;
         } else {
@@ -174,7 +190,7 @@ pub fn stitch(paths: &[&Path], opts: &Settings) -> Result<PathBuf> {
 pub fn split(path: &Path, bands: [bool; 4], png: bool) -> Result<Vec<PathBuf>> {
     ensure!(bands.iter().any(|&b| b), "请选择要分离的通道");
     let img = open(path)?.into_rgba8();
-    let ext = if png {
+    let ext = if png || crate::psd::is_psd(path) {
         "png"
     } else {
         path.extension()
@@ -262,7 +278,10 @@ pub fn pack(paths: &Slots, sources: [usize; 4], destination: Option<&Path>) -> R
 }
 
 pub fn flip(path: &Path, opts: &Settings, from_folder: bool) -> Result<Option<PathBuf>> {
-    if from_folder && ImageFormat::from_path(path)? == ImageFormat::Png {
+    if from_folder
+        && !crate::psd::is_psd(path)
+        && ImageFormat::from_path(path)? == ImageFormat::Png
+    {
         let reader = png::Decoder::new(BufReader::new(File::open(path)?)).read_info()?;
         if reader
             .info()

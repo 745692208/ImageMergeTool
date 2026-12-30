@@ -2,6 +2,7 @@
 mod app;
 mod batch;
 mod imaging;
+mod psd;
 mod settings;
 #[cfg(test)]
 mod tests;

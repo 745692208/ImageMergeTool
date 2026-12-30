@@ -43,7 +43,7 @@ LS 图像小工具是一款用 Rust 编写的 Windows 桌面工具，支持横�
 
 ## 格式与配置
 
-支持 PNG、JPG、JPEG、TGA、BMP 和 TIFF。通道处理使用 8 位数据。偏好设置保存到「文档」下的 `LS_Toolkit/LS图像小工具-Rust.json`，首次启动会尝试从同一目录中的 `LS图像小工具.json` 导入已有设置。点击标题栏的齿轮可打开配置文件夹。
+支持 PNG、JPG、JPEG、TGA、BMP、TIFF 和 8 位 PSD（支持 8 位 RGB/RGBA、灰度、索引色及常规/RLE 压缩，需开启「最大化兼容」包含合成图像；分离通道时 PSD 自动输出 PNG；含透明画布的 PSD 按 Photoshop 合成透明度反混合，独立 Alpha 通道保留原值；暂不支持 PSB、16/32 位、ZIP 压缩、CMYK 或额外专色通道）。通道处理使用 8 位数据。偏好设置保存到「文档」下的 `LS_Toolkit/LS图像小工具-Rust.json`，首次启动会尝试从同一目录中的 `LS图像小工具.json` 导入已有设置。点击标题栏的齿轮可打开配置文件夹。
 
 ## 从源码构建
 
@@ -60,7 +60,7 @@ pwsh -File .\build.ps1 -Test
 ## 源码
 
 - `src/main.rs`、`src/ui.rs` 和 `src/app.rs` 负责启动、窗口布局、拖放和后台任务。
-- `src/imaging.rs` 和 `src/batch.rs` 负责图像处理、自动配组和批量执行。
+- `src/imaging.rs`、`src/psd.rs` 和 `src/batch.rs` 负责图像处理、8 位 PSD 解析、自动配组和批量执行。
 - `src/settings.rs` 管理偏好设置，`src/tests.rs` 包含图像和界面测试。
 - `build.rs` 和 `resources.rc` 将应用图标及版本信息写入 Windows 可执行文件。
 
